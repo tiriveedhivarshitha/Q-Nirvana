@@ -1,17 +1,30 @@
+
 const admin = require('firebase-admin');
-const serviceAccount = require('../config/firebase-service-account.json');
+
+let serviceAccount;
+
+if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    try {
+        serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    } catch (err) {
+        throw new Error(`Invalid FIREBASE_SERVICE_ACCOUNT JSON: ${err.message}`);
+    }
+} else {
+    serviceAccount = require('../config/firebase-service-account.json');
+}
+
+if (serviceAccount && typeof serviceAccount.private_key === 'string') {
+    serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, '\n');
+}
 
 admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
+    credential: admin.credential.cert(serviceAccount)
 });
 
 const db = admin.firestore();
 
-// Optional: Enable offline persistence if it was a frontend, but this is backend.
-// We can also export admin.auth() if needed for authentication instead of custom JWT.
-
 module.exports = {
-  db,
-  admin,
-  auth: admin.auth()
+    db,
+    admin,
+    auth: admin.auth()
 };

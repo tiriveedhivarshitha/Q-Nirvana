@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Q-Nirvana | ESI·X</title>
 <link rel="icon" type="image/png" href="/logo.png" />
+<script src="/env-config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -928,7 +929,8 @@ async function sendToHospital() {
   }
 
   try {
-    const res = await fetch('http://localhost:5000/api/disaster-alert', {
+    const apiBase = (window.__QNIRVANA_API_URL__ || 'http://localhost:5000/api').replace(/\/+$/, '');
+    const res = await fetch(`${apiBase}/disaster-alert`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

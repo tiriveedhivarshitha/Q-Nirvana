@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
+import api, { getWsUrl } from '../../utils/api';
 import toast from 'react-hot-toast';
 import { Activity, Clock, Users, AlertTriangle, RefreshCw } from 'lucide-react';
 
@@ -19,8 +19,10 @@ export default function QueueStatus() {
         loadAppointments();
 
         // Real-time updates via WebSocket
-        const wsUrl = `ws://localhost:5000?userId=${user?.id || 'patient'}`;
+        const wsUrl = getWsUrl(user?.id || 'patient');
         let ws;
+        let reconnectTimer;
+        let isUnmounted = false;
 
         const connectWS = () => {
             ws = new WebSocket(wsUrl);
@@ -37,11 +39,17 @@ export default function QueueStatus() {
                     }
                 } catch (err) { }
             };
-            ws.onclose = () => setTimeout(connectWS, 5000);
+            ws.onclose = () => {
+                if (!isUnmounted) reconnectTimer = setTimeout(connectWS, 5000);
+            };
         };
         connectWS();
 
-        return () => { if (ws) ws.close(); };
+        return () => {
+            isUnmounted = true;
+            clearTimeout(reconnectTimer);
+            if (ws) ws.close();
+        };
     }, [selectedAppt?.id]);
 
     const loadAppointments = async (showSpinner = true) => {

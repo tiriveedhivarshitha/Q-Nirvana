@@ -1,6 +1,19 @@
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+
+export const WS_BASE = (
+    import.meta.env.VITE_WS_URL
+        ? import.meta.env.VITE_WS_URL.replace(/\/+$/, '')
+        : API_BASE.replace(/\/api$/, '').replace(/^http/, 'ws')
+);
+
+export const getWsUrl = (userId) => {
+    if (userId === undefined || userId === null || userId === '') {
+        return WS_BASE;
+    }
+    return `${WS_BASE}?userId=${encodeURIComponent(userId)}`;
+};
 
 const api = axios.create({
     baseURL: API_BASE,

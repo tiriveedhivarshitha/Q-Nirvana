@@ -43,7 +43,11 @@ const startCronJobs = () => {
         if (pDoc.exists) {
           const patient = pDoc.data();
           const doctorName = dDoc.exists ? dDoc.data().full_name : 'your doctor';
-          const rescheduleLink = `http://localhost:5173/patient/book-opd?doctor_id=${appt.doctor_id}`;
+          const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173')
+            .split(',')[0]
+            .trim()
+            .replace(/\/+$/, '');
+          const rescheduleLink = `${frontendBase}/patient/book-opd?doctor_id=${appt.doctor_id}`;
 
           const template = emailTemplates.appointmentExpired(
             patient.full_name,

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
+import api, { getWsUrl } from '../../utils/api';
 import toast from 'react-hot-toast';
 import { Calendar, Clock, Filter, Search, Star, Stethoscope, User } from 'lucide-react';
 
@@ -43,8 +43,9 @@ export default function BookOPD() {
 
     // Track real-time changes
     useEffect(() => {
-        const wsUrl = `ws://localhost:5000?userId=${user?.id || 'live_booker'}`;
+        const wsUrl = getWsUrl(user?.id || 'live_booker');
         let ws;
+        let reconnectTimer;
         let isCleaningUp = false;
 
         const connectWS = () => {
@@ -60,7 +61,7 @@ export default function BookOPD() {
                 } catch (err) { }
             };
             ws.onclose = () => {
-                if (!isCleaningUp) setTimeout(connectWS, 3000);
+                if (!isCleaningUp) reconnectTimer = setTimeout(connectWS, 3000);
             };
         };
         connectWS();
@@ -75,6 +76,7 @@ export default function BookOPD() {
 
         return () => {
             isCleaningUp = true;
+            clearTimeout(reconnectTimer);
             if (ws) ws.close();
             if (pollInterval) clearInterval(pollInterval);
         };

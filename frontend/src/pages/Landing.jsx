@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, Shield, Activity, Users, Zap, Award, ArrowRight, CheckCircle, MapPin, Navigation, X, Loader, Send } from 'lucide-react';
+import { API_BASE } from '../utils/api';
 
 const FEATURES = [
     { icon: '🏥', title: 'Smart OPD Booking', desc: 'Book appointments with real-time doctor availability and queue tracking.' },
@@ -47,7 +48,7 @@ export default function LandingPage() {
 
                 // FETCH NEAREST HOSPITAL
                 try {
-                    const hRes = await fetch(`http://localhost:5000/api/emergency/hospitals?lat=${lat}&lng=${lng}`);
+                    const hRes = await fetch(`${API_BASE}/emergency/hospitals?lat=${lat}&lng=${lng}`);
                     const hData = await hRes.json();
                     if (hData.success && hData.hospitals.length > 0) {
                         setNearestHospital(hData.hospitals[0]);
@@ -70,7 +71,7 @@ export default function LandingPage() {
         if (!location) return;
         setSending(true);
         try {
-            const res = await fetch('http://localhost:5000/api/patient/emergency', {
+            const res = await fetch(`${API_BASE}/patient/emergency`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

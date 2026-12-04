@@ -125,6 +125,10 @@ const emailTemplates = {
 
   appointmentCompleted: (name, doctorName, timeUTC) => {
     const timeIST = moment(timeUTC).tz('Asia/Kolkata').format('DD MMM YYYY, hh:mm A');
+    const frontendBase = (process.env.FRONTEND_URL || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
     return {
       subject: '✅ Appointment Completed - Q Nirvana',
       html: `
@@ -133,7 +137,7 @@ const emailTemplates = {
           <p>Dear ${name}, your appointment with Dr. ${doctorName} is now complete.</p>
           <p><strong>Completed At (IST):</strong> ${timeIST}</p>
           <p>If the doctor provided a prescription, you can download it from your dashboard.</p>
-          <p>We'd love to hear your feedback! <a href="http://localhost:5173/patient/settings">Click here to submit feedback</a>.</p>
+          <p>We'd love to hear your feedback! <a href="${frontendBase}/patient/settings">Click here to submit feedback</a>.</p>
         </div>
       `,
     };

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
+import api, { getWsUrl } from '../../utils/api';
 import {
     Users, Activity, Bed, Droplets, ShieldAlert,
     Calendar, TrendingUp, UserPlus, FileText, Settings
@@ -17,8 +17,10 @@ export default function AdminDashboard() {
         loadData();
 
         // Real-time updates via WebSocket
-        const wsUrl = `ws://localhost:5000?userId=${user?.id}`;
+        const wsUrl = getWsUrl(user?.id);
         let ws;
+        let reconnectTimer;
+        let isUnmounted = false;
 
         const connectWS = () => {
             ws = new WebSocket(wsUrl);
@@ -36,8 +38,9 @@ export default function AdminDashboard() {
             };
 
             ws.onclose = () => {
+                if (isUnmounted) return;
                 console.log('🔌 WS disconnected. Retrying in 5s...');
-                setTimeout(connectWS, 5000);
+                reconnectTimer = setTimeout(connectWS, 5000);
             };
 
             ws.onerror = (err) => {
@@ -49,6 +52,8 @@ export default function AdminDashboard() {
         if (user?.id) connectWS();
 
         return () => {
+            isUnmounted = true;
+            clearTimeout(reconnectTimer);
             if (ws) ws.close();
         };
     }, [user?.id]);

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
+import api, { getWsUrl } from '../../utils/api';
 import {
     Users, Clock, CheckCircle, Activity, Calendar,
     Stethoscope, Bell, AlertCircle, ChevronRight, RefreshCw
@@ -25,8 +25,10 @@ export default function DoctorDashboard() {
     useEffect(() => {
         loadData();
 
-        const wsUrl = `ws://localhost:5000?userId=${user?.id}`;
+        const wsUrl = getWsUrl(user?.id);
         let ws;
+        let reconnectTimer;
+        let isUnmounted = false;
 
         const connectWS = () => {
             ws = new WebSocket(wsUrl);
@@ -53,13 +55,15 @@ export default function DoctorDashboard() {
             };
 
             ws.onclose = () => {
-                setTimeout(connectWS, 5000);
+                if (!isUnmounted) reconnectTimer = setTimeout(connectWS, 5000);
             };
         };
 
         if (user?.id) connectWS();
 
         return () => {
+            isUnmounted = true;
+            clearTimeout(reconnectTimer);
             if (ws) ws.close();
         };
     }, [user?.id]);

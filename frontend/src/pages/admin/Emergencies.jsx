@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../utils/api';
+import api, { getWsUrl } from '../../utils/api';
 import {
     ShieldAlert, MapPin, Truck, Activity,
     Clock, Calendar, Phone, CheckCircle,
@@ -55,8 +55,10 @@ export default function AdminEmergencies() {
         loadData();
 
         // Real-time updates via WebSocket
-        const wsUrl = `ws://localhost:5000?userId=${user?.id || 'admin_emergencies'}`;
+        const wsUrl = getWsUrl(user?.id || 'admin_emergencies');
         let ws;
+        let reconnectTimer;
+        let isUnmounted = false;
 
         const connectWS = () => {
             ws = new WebSocket(wsUrl);
@@ -69,11 +71,17 @@ export default function AdminEmergencies() {
                     }
                 } catch (err) { }
             };
-            ws.onclose = () => setTimeout(connectWS, 5000);
+            ws.onclose = () => {
+                if (!isUnmounted) reconnectTimer = setTimeout(connectWS, 5000);
+            };
         };
         connectWS();
 
-        return () => { if (ws) ws.close(); };
+        return () => {
+            isUnmounted = true;
+            clearTimeout(reconnectTimer);
+            if (ws) ws.close();
+        };
     }, []);
 
     const loadData = async () => {

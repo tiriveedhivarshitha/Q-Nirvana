@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { MapPin, Navigation, Activity, ShieldAlert, Heart, Clock, AlertTriangle, CheckCircle, Search, User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
+import { API_BASE } from '../utils/api';
 
-const API_URL = 'http://localhost:5000/api/emergency';
+const API_URL = `${API_BASE}/emergency`;
 
 export default function EmergencyBooking() {
   const navigate = useNavigate();
