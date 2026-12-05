@@ -1,54 +1,201 @@
-
+const https = require('https');
+const dns = require('dns');
 const nodemailer = require('nodemailer');
 const moment = require('moment-timezone');
 
-if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-  console.error('❌ CRITICAL ERROR: EMAIL_USER or EMAIL_PASS environment variables are missing.');
-  console.error('❌ Email service cannot be initialized. Add them to your .env file.');
+if (typeof dns.setDefaultResultOrder === 'function') {
+  dns.setDefaultResultOrder('ipv4first');
 }
 
-// Gmail SMTP configuration - IPv4, port 587 with STARTTLS
-const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 587,
-  secure: false,
-  family: 4,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  connectionTimeout: 15000,
-  greetingTimeout: 15000,
-  socketTimeout: 20000,
-});
+const getActiveProvider = () => {
+  if (process.env.BREVO_API_KEY) return 'brevo';
+  if (process.env.RESEND_API_KEY) return 'resend';
+  if (process.env.SENDGRID_API_KEY) return 'sendgrid';
+  if (process.env.EMAIL_USER && process.env.EMAIL_PASS) return 'smtp';
+  return null;
+};
 
-console.log(`📧 Email service initialized for: ${process.env.EMAIL_USER || 'MISSING_USER'}`);
+const activeProvider = getActiveProvider();
+
+if (!activeProvider) {
+  console.error('❌ CRITICAL ERROR: No email provider configured (BREVO_API_KEY, RESEND_API_KEY, SENDGRID_API_KEY, or EMAIL_USER/EMAIL_PASS).');
+  console.error('❌ Email service cannot send emails until one is configured.');
+}
+
+// Gmail SMTP fallback - IPv4, port 587 with STARTTLS
+const transporter = (process.env.EMAIL_USER && process.env.EMAIL_PASS)
+  ? nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      port: Number(process.env.SMTP_PORT) || 587,
+      secure: Number(process.env.SMTP_PORT) === 465,
+      family: 4,
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+      },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
+    })
+  : null;
+
+console.log(`📧 Email service initialized (provider: ${activeProvider || 'NONE'}, sender: ${process.env.EMAIL_FROM || process.env.EMAIL_USER || 'MISSING_USER'})`);
+
+const postJsonHttps = (hostname, path, headers, payload) => {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = https.request(
+      {
+        hostname,
+        port: 443,
+        path,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          ...headers,
+        },
+        timeout: 15000,
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => { data += chunk; });
+        res.on('end', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              resolve(data ? JSON.parse(data) : {});
+            } catch {
+              resolve({ raw: data });
+            }
+          } else {
+            reject(new Error(`HTTP ${res.statusCode}: ${data || res.statusMessage}`));
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('HTTPS email request timed out'));
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+};
+
+const normalizeAttachments = (attachments) => {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  return attachments
+    .filter((att) => att && att.content)
+    .map((att) => ({
+      filename: att.filename || 'attachment',
+      content: Buffer.isBuffer(att.content)
+        ? att.content.toString('base64')
+        : String(att.content),
+      cid: att.cid,
+    }));
+};
+
+const sendViaHttpsProvider = async (provider, { to, subject, html, attachments }) => {
+  const fromEmail = process.env.EMAIL_FROM || process.env.EMAIL_USER || (provider === 'resend' ? 'onboarding@resend.dev' : '');
+  const fromName = process.env.EMAIL_FROM_NAME || 'Q Nirvana Hospital';
+  const normalizedAtts = normalizeAttachments(attachments);
+
+  if (!fromEmail) {
+    throw new Error(`EMAIL_FROM or EMAIL_USER must be set when using ${provider}`);
+  }
+
+  if (provider === 'brevo') {
+    const payload = {
+      sender: { name: fromName, email: fromEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+    };
+    if (normalizedAtts.length > 0) {
+      payload.attachment = normalizedAtts.map((a) => ({ name: a.filename, content: a.content }));
+    }
+    const res = await postJsonHttps('api.brevo.com', '/v3/smtp/email', {
+      'api-key': process.env.BREVO_API_KEY,
+    }, payload);
+    return res.messageId || 'brevo-sent';
+  }
+
+  if (provider === 'resend') {
+    const payload = {
+      from: `${fromName} <${fromEmail}>`,
+      to: [to],
+      subject,
+      html,
+    };
+    if (normalizedAtts.length > 0) {
+      payload.attachments = normalizedAtts.map((a) => ({ filename: a.filename, content: a.content }));
+    }
+    const res = await postJsonHttps('api.resend.com', '/emails', {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+    }, payload);
+    return res.id || 'resend-sent';
+  }
+
+  if (provider === 'sendgrid') {
+    const payload = {
+      personalizations: [{ to: [{ email: to }] }],
+      from: { name: fromName, email: fromEmail },
+      subject,
+      content: [{ type: 'text/html', value: html }],
+    };
+    if (normalizedAtts.length > 0) {
+      payload.attachments = normalizedAtts.map((a) => ({
+        filename: a.filename,
+        content: a.content,
+        disposition: a.cid ? 'inline' : 'attachment',
+        content_id: a.cid || undefined,
+      }));
+    }
+    await postJsonHttps('api.sendgrid.com', '/v3/mail/send', {
+      Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`,
+    }, payload);
+    return 'sendgrid-sent';
+  }
+
+  throw new Error(`Unsupported HTTPS email provider: ${provider}`);
+};
 
 const sendEmail = async ({ to, subject, html, attachments }, retryCount = 0) => {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-    console.error('❌ Failed to send email: Missing EMAIL_USER or EMAIL_PASS environment variables.');
+  const provider = getActiveProvider();
+  if (!provider) {
+    console.error('❌ Failed to send email: No email provider configured.');
     return { success: false, error: 'Email configuration is missing' };
   }
 
   const attemptSend = async () => {
     try {
-      const mailOptions = {
-        from: `"Q Nirvana Hospital" <${process.env.EMAIL_USER}>`,
-        to,
-        subject,
-        html,
-      };
+      let messageId;
+      if (provider === 'smtp') {
+        const mailOptions = {
+          from: `"${process.env.EMAIL_FROM_NAME || 'Q Nirvana Hospital'}" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
+          to,
+          subject,
+          html,
+        };
 
-      if (attachments) {
-        mailOptions.attachments = attachments;
+        if (attachments) {
+          mailOptions.attachments = attachments;
+        }
+
+        const info = await transporter.sendMail(mailOptions);
+        messageId = info.messageId;
+      } else {
+        messageId = await sendViaHttpsProvider(provider, { to, subject, html, attachments });
       }
 
-      const info = await transporter.sendMail(mailOptions);
-      console.log(`📧 Email sent to ${to}: ${info.messageId}`);
-
-      return { success: true, messageId: info.messageId };
+      console.log(`📧 Email sent to ${to} via ${provider}: ${messageId}`);
+      return { success: true, messageId };
     } catch (err) {
-      console.error(`❌ Email send error (Attempt ${retryCount + 1}):`, err.message);
+      console.error(`❌ Email send error (${provider}, Attempt ${retryCount + 1}):`, err.message);
+      if (provider === 'smtp' && (err.code === 'ENETUNREACH' || err.code === 'ETIMEDOUT' || /timeout/i.test(err.message))) {
+        console.warn('💡 Hint: Cloud hosts like Railway often block outbound SMTP ports (465/587). Configure BREVO_API_KEY, RESEND_API_KEY, or SENDGRID_API_KEY to send via HTTPS (port 443).');
+      }
 
       if (retryCount < 2) {
         console.log(`⏳ Retrying email to ${to} in 5 seconds...`);
@@ -61,6 +208,7 @@ const sendEmail = async ({ to, subject, html, attachments }, retryCount = 0) => 
           await db.collection('email_failures').add({
             to,
             subject,
+            provider,
             error: err.message,
             failed_at: new Date().toISOString(),
           });

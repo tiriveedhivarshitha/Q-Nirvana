@@ -11,17 +11,21 @@ const startCronJobs = () => {
     try {
       const now = moment.utc();
 
+      // Fetch scheduled appointments once using single-field index to avoid composite index requirements
+      const scheduledSnapshot = await db.collection('appointments')
+        .where('status', '==', 'scheduled')
+        .get();
+
       // ─── 1. HANDLE 20-MINUTE SLOT EXPIRY ───
       // Find appointments created > 20 mins ago that are NOT confirmed
       const expiryThreshold = now.clone().subtract(20, 'minutes').toISOString();
 
-      const unconfirmedSnapshot = await db.collection('appointments')
-        .where('status', '==', 'scheduled')
-        .where('is_confirmed', '==', false)
-        .where('created_at', '<=', expiryThreshold)
-        .get();
+      const unconfirmedDocs = scheduledSnapshot.docs.filter((doc) => {
+        const appt = doc.data();
+        return appt.is_confirmed === false && appt.created_at && appt.created_at <= expiryThreshold;
+      });
 
-      for (const doc of unconfirmedSnapshot.docs) {
+      for (const doc of unconfirmedDocs) {
         const appt = doc.data();
         if (appt.status === 'expired') continue;
 
@@ -77,13 +81,12 @@ const startCronJobs = () => {
       const startUTCStr = targetMin.toISOString();
       const maxUTCStr = targetMax.toISOString();
 
-      const snapshot = await db.collection('appointments')
-        .where('status', '==', 'scheduled')
-        .where('start_time_utc', '>=', startUTCStr)
-        .where('start_time_utc', '<', maxUTCStr)
-        .get();
+      const reminder20MinDocs = scheduledSnapshot.docs.filter((doc) => {
+        const appt = doc.data();
+        return appt.start_time_utc && appt.start_time_utc >= startUTCStr && appt.start_time_utc < maxUTCStr;
+      });
 
-      for (const doc of snapshot.docs) {
+      for (const doc of reminder20MinDocs) {
         const appt = doc.data();
         if (appt.reminder_sent || appt.status === 'expired') continue;
 
@@ -117,13 +120,12 @@ const startCronJobs = () => {
       const hourStart = now.clone().add(55, 'minutes').toISOString();
       const hourEnd = now.clone().add(65, 'minutes').toISOString();
 
-      const hourSnapshot = await db.collection('appointments')
-        .where('status', '==', 'scheduled')
-        .where('start_time_utc', '>=', hourStart)
-        .where('start_time_utc', '<=', hourEnd)
-        .get();
+      const hourDocs = scheduledSnapshot.docs.filter((doc) => {
+        const appt = doc.data();
+        return appt.start_time_utc && appt.start_time_utc >= hourStart && appt.start_time_utc <= hourEnd;
+      });
 
-      for (const doc of hourSnapshot.docs) {
+      for (const doc of hourDocs) {
         const appt = doc.data();
         if (appt.reminder_1h_sent || appt.status === 'expired') continue;
 
