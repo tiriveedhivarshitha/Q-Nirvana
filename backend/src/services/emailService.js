@@ -1,18 +1,25 @@
+
 const nodemailer = require('nodemailer');
 const moment = require('moment-timezone');
 
 if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
   console.error('❌ CRITICAL ERROR: EMAIL_USER or EMAIL_PASS environment variables are missing.');
   console.error('❌ Email service cannot be initialized. Add them to your .env file.');
-  // Failing safely - Do not interrupt app startup, but warn loudly that emails will fail
 }
 
+// Gmail SMTP configuration - IPv4, port 587 with STARTTLS
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  family: 4,
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
+  connectionTimeout: 15000,
+  greetingTimeout: 15000,
+  socketTimeout: 20000,
 });
 
 console.log(`📧 Email service initialized for: ${process.env.EMAIL_USER || 'MISSING_USER'}`);
@@ -23,7 +30,6 @@ const sendEmail = async ({ to, subject, html, attachments }, retryCount = 0) => 
     return { success: false, error: 'Email configuration is missing' };
   }
 
-  // Fire and forget mechanism to prevent blocking user flow
   const attemptSend = async () => {
     try {
       const mailOptions = {
@@ -32,51 +38,56 @@ const sendEmail = async ({ to, subject, html, attachments }, retryCount = 0) => 
         subject,
         html,
       };
+
       if (attachments) {
         mailOptions.attachments = attachments;
       }
+
       const info = await transporter.sendMail(mailOptions);
       console.log(`📧 Email sent to ${to}: ${info.messageId}`);
+
       return { success: true, messageId: info.messageId };
     } catch (err) {
       console.error(`❌ Email send error (Attempt ${retryCount + 1}):`, err.message);
+
       if (retryCount < 2) {
         console.log(`⏳ Retrying email to ${to} in 5 seconds...`);
         await new Promise(res => setTimeout(res, 5000));
-        return sendEmail({ to, subject, html }, retryCount + 1);
+        return sendEmail({ to, subject, html, attachments }, retryCount + 1);
       } else {
-        // Log to database on final failure
         try {
           const { db } = require('../db/firebase');
+
           await db.collection('email_failures').add({
             to,
             subject,
             error: err.message,
             failed_at: new Date().toISOString(),
           });
+
           console.log(`📝 Logged email failure to database for ${to}`);
         } catch (dbErr) {
           console.error('❌ Failed to log email error to DB:', dbErr.message);
         }
+
         return { success: false, error: err.message };
       }
     }
   };
 
   if (retryCount === 0) {
-    // Return immediately to not block user flow, but run the promise
+    // Return immediately to avoid blocking the user flow
     attemptSend().catch(console.error);
     return { success: true, message: 'Email queued for sending' };
   } else {
-    // Being called from a retry, return the promise
     return attemptSend();
   }
 };
 
-
 const emailTemplates = {
   welcomeIST: (name, role) => {
     const timeIST = moment().tz('Asia/Kolkata').format('DD MMM YYYY, hh:mm A');
+
     return {
       subject: 'Welcome to Q Nirvana Hospital Management System',
       html: `
@@ -92,8 +103,8 @@ const emailTemplates = {
   },
 
   appointmentReminder: (name, doctorName, date, timeUTC) => {
-    // Time must be IST
     const timeIST = moment(timeUTC).tz('Asia/Kolkata').format('hh:mm A');
+
     return {
       subject: '⏳ Appointment Reminder - Q Nirvana',
       html: `
@@ -129,6 +140,7 @@ const emailTemplates = {
       .split(',')[0]
       .trim()
       .replace(/\/+$/, '');
+
     return {
       subject: '✅ Appointment Completed - Q Nirvana',
       html: `
@@ -165,6 +177,7 @@ const emailTemplates = {
 
     if (qrCodeBase64) {
       const base64Data = qrCodeBase64.split('base64,')[1];
+
       if (base64Data) {
         attachments.push({
           filename: 'qrcode.png',
@@ -172,6 +185,7 @@ const emailTemplates = {
           encoding: 'base64',
           cid: 'qrcode-img'
         });
+
         qrCodeImgHtml = `<img src="cid:qrcode-img" alt="Appointment QR Code" style="width: 200px; height: 200px; border-radius: 8px; border: 2px solid #e2e8f0;" />`;
       }
     }
@@ -217,12 +231,14 @@ const emailTemplates = {
 
   disasterAlert: (location, incidentLabel, resources, peopleCount) => {
     const mapsUrl = `https://www.google.com/maps?q=${location.lat},${location.lng}`;
+
     const resourceRows = resources.map(r =>
       `<tr>
         <td style="padding:10px 14px;border-bottom:1px solid #fee2e2;font-size:14px">${r.icon} ${r.name}</td>
         <td style="padding:10px 14px;border-bottom:1px solid #fee2e2;font-size:14px;font-weight:700;color:#dc2626;text-align:right">${r.qty} ${r.unit}</td>
       </tr>`
     ).join('');
+
     return {
       subject: '🚨 DISASTER ALERT — ESI-X Dispatch Notification — Q Nirvana',
       html: `
@@ -276,16 +292,16 @@ const emailTemplates = {
               <h1 style="color: #1e40af; margin: 0; font-size: 24px; font-weight: 800;">🏥 Q Nirvana</h1>
               <p style="color: #64748b; margin-top: 8px; font-size: 14px;">Hospital Management System security</p>
             </div>
-            
+
             <h2 style="color: #1e293b; margin: 0 0 16px; font-size: 20px; text-align: center;">${purposeText}</h2>
             <p style="color: #475569; line-height: 1.6; margin-bottom: 24px;">Hi ${name},<br>Use the verification code below to complete your ${purposeText.toLowerCase()}.</p>
-            
+
             <div style="background: #f1f5f9; border-radius: 12px; padding: 24px; text-align: center; margin-bottom: 24px;">
               <span style="font-family: monospace; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #1e40af;">${otp}</span>
             </div>
-            
+
             <p style="color: #64748b; font-size: 13px; text-align: center; margin-bottom: 32px;">This code will expire in <strong>5 minutes</strong>.<br>If you did not request this, please ignore this email or contact security.</p>
-            
+
             <hr style="border: 0; border-top: 1px solid #e2e8f0; margin-bottom: 24px;">
             <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">© 2026 Q Nirvana Hospital Management System. All rights reserved.</p>
           </div>
